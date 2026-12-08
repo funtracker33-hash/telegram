@@ -3,6 +3,7 @@
   "price_max_toman": null,
   "mileage_min_km": 5000,
   "mileage_max_km": 100000,
+  "year_min": 1401,
   "allowed_body_values": ["بدنه سالم، رنگ‌شدگی ندارد"],
   "fair_min_samples": 1,
   "fair_max_ratio": 1.0,
