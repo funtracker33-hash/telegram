@@ -1,0 +1,15 @@
+{
+  "price_min_toman": 2000000000,
+  "price_max_toman": null,
+  "mileage_min_km": 5000,
+  "mileage_max_km": 100000,
+  "allowed_body_values": ["بدنه سالم، رنگ‌شدگی ندارد"],
+  "fair_max_ratio": 0.95,
+  "fair_min_samples": 8,
+  "market_max_samples": 40,
+  "max_pages": 2,
+  "max_enrich_per_run": 25,
+  "max_posts_per_run": 10,
+  "seen_ttl_days": 30,
+  "first_run_seed_only": true
+}
