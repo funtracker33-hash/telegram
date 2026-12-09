@@ -242,10 +242,10 @@ PAINT_OK = ("بدونرنگ", "بیخطوخش", "سالم", "رنگشدگیند�
 
 
 def body_without_paint(body_text, cfg):
-    """True فقط برای بدنه‌ی سالم و بدون رنگ."""
+    """True فقط برای بدنه‌ی سالم و بدون رنگ؛ فیلد خالی = نامشخص، به جستجوی دیوار (intact) اعتماد می‌کنیم."""
     n = squash(body_text)
     if not n:
-        return False
+        return True
     allowed = cfg.get("allowed_body_values") or ["بدنه سالم، رنگ‌شدگی ندارد"]
     if n in {squash(a) for a in allowed}:
         return True
@@ -386,14 +386,13 @@ def scan_and_match(cfg, state, ads):
     checked = 0
 
     for ad in ads:
-        is_new = ad["token"] not in state["seen"]
-        state["seen"][ad["token"]] = int(time.time())
-        if not is_new:
+        if ad["token"] in state["seen"]:
             continue
-        stats["new"] += 1
         if checked >= max_enrich:
             continue
         checked += 1
+        state["seen"][ad["token"]] = int(time.time())
+        stats["new"] += 1
         stats["checked"] += 1
 
         try:
