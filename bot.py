@@ -376,6 +376,28 @@ def send_ad(ad, det, verdict):
 
 # ---------------------------- اجرای اصلی ----------------------------
 
+def send_test():
+    """تست توکن و chat_id؛ نتیجه در لاگ Actions دیده می‌شود."""
+    token = os.environ.get("TELEGRAM_BOT_TOKEN", "")
+    chat = os.environ.get("TELEGRAM_CHAT_ID", "")
+    if not token or not chat:
+        log("تست: TELEGRAM_BOT_TOKEN یا TELEGRAM_CHAT_ID خالی است!")
+        return False
+    try:
+        me = tg_call(token, "getMe", {})
+        username = (me.get("result") or {}).get("username") or "?"
+        log("تست توکن: OK — ربات @%s" % username)
+        tg_call(token, "sendMessage", {
+            "chat_id": chat,
+            "text": "✅ تست اتصال ربات دیوار — توکن و chat_id درست است.",
+        })
+        log("تست ارسال: OK — پیام آزمایشی به chat_id=%s رسید." % chat)
+        return True
+    except Exception as e:
+        log("تست ارسال ناموفق: %s" % e)
+        return False
+
+
 def scan_and_match(cfg, state, ads):
     """فیلتر + امتیازدهی؛ خروجی: (آگهی‌های واجد شرایط، آمار)."""
     stats = {"fetched": len(ads), "new": 0, "checked": 0, "matched": 0,
@@ -411,7 +433,10 @@ def scan_and_match(cfg, state, ads):
             continue
 
         # نمونه‌ی بازار: هر آگهیِ قیمت‌دار به میانگین مدل کمک می‌کند (حتی اگر فیلترهای بعدی را رد کند)
-        key = squash(det["brand_model"] or ad["title"])
+        # کلید فقط دو واژه‌ی اول مدل است تا نمونه‌های هم‌مدل واقعاً جمع شوند (مثلاً «کیا سراتو»)
+        model_txt = det["brand_model"] or ad["title"]
+        words = re.findall(r"\w+", str(model_txt))
+        key = squash("".join(words[:2]) or model_txt)
         cap = int(cfg.get("market_max_samples", 40))
         samples = state["market"].setdefault(key, [])
         samples.append(price)
@@ -472,6 +497,8 @@ def debug_dump(raw):
 
 def run_once(cfg):
     state = load_state()
+    if cfg.get("send_test_message"):
+        send_test()
     ads = search_divar(cfg)
     log("آگهی دریافت‌شده: %d" % len(ads))
 
