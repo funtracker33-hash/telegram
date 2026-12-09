@@ -9,8 +9,7 @@
   1) قیمت ≥ price_min_toman              (پیش‌فرض ۲,۰۰۰,۰۰۰,۰۰۰ تومان)
   2) کارکرد بین mileage_min_km و mileage_max_km   (۵,۰۰۰ تا ۱۰۰,۰۰۰)
   3) مدل ≥ year_min                      (پیش‌فرض ۱۴۰۱ یعنی بالای ۱۴۰۰)
-  4) بدنه بدون رنگ (سالم، بدون رنگ‌شدگی/صافکاری/تصادف/خط‌وخش)
-  5) قیمت پایین‌تر از میانه‌ی آگهی‌های مشابه (همان مدل، از همه‌ی سال‌ها)
+  4) قیمت پایین‌تر از میانه‌ی آگهی‌های مشابه (همان مدل، از همه‌ی سال‌ها)
 
 اجرای سراسری: درخواست جستجو فیلد شهر (city_ids) ندارد → نتایج از «کل ایران» است.
 
@@ -121,7 +120,6 @@ def build_search_payload(cfg):
                     "sort": {"str": {"value": "sort_date"}},
                     "price": number_range(cfg["price_min_toman"], cfg.get("price_max_toman")),
                     "mileage": number_range(cfg["mileage_min_km"], cfg["mileage_max_km"]),
-                    "body_status": {"repeated_string": {"value": ["intact"]}},
                 }
             }
         }
@@ -241,23 +239,6 @@ def extract_details(raw):
         elif "قیمت" in t and out["price"] is None:
             out["price"] = to_int(v)
     return out
-
-
-PAINT_BAD = ("صافکاری", "تصادف", "خطوخش", "خشدار", "رنگشدگیدارد", "رنگدار", "رنگشدگی")
-PAINT_OK = ("بدونرنگ", "بیخط‌وخش", "سالم", "رنگشدگیندارد", "صفر")
-
-
-def body_without_paint(body_text, cfg):
-    """True فقط برای بدنه‌ی سالم و بدون رنگ؛ فیلد خالی = نامشخص، به جستجوی دیوار (intact) اعتماد می‌کنیم."""
-    n = squash(body_text)
-    if not n:
-        return True
-    allowed = cfg.get("allowed_body_values") or ["بدنه سالم، رنگ‌شدگی ندارد"]
-    if n in {squash(a) for a in allowed}:
-        return True
-    if any(bad in n for bad in PAINT_BAD):
-        return False
-    return any(ok in n for ok in PAINT_OK)
 
 
 # ---------------------------- قیمت منصفانه ----------------------------
@@ -407,7 +388,7 @@ def send_test():
 def scan_and_match(cfg, state, ads):
     """فیلتر + امتیازدهی؛ خروجی: (آگهی‌های واجد شرایط، آمار)."""
     stats = {"fetched": len(ads), "new": 0, "checked": 0, "matched": 0,
-             "rej_price": 0, "rej_year": 0, "rej_km": 0, "rej_body": 0, "rej_fair": 0}
+             "rej_price": 0, "rej_year": 0, "rej_km": 0, "rej_fair": 0}
     matches = []
     candidates = []
     max_enrich = int(cfg.get("max_enrich_per_run", 25))
@@ -467,11 +448,6 @@ def scan_and_match(cfg, state, ads):
         if km is None or not (int(cfg["mileage_min_km"]) <= km <= int(cfg["mileage_max_km"])):
             stats["rej_km"] += 1
             log("رد[کارکرد=%s] %s | %s" % (km, ad["token"], ad["title"]))
-            continue
-
-        if not body_without_paint(det["body"], cfg):
-            stats["rej_body"] += 1
-            log("رد[بدنه=%r] %s | %s" % (det["body"], ad["token"], ad["title"]))
             continue
 
         stats["matched"] += 1
@@ -597,7 +573,7 @@ def selftest(cfg):
     cfg_test["max_enrich_per_run"] = 25
     matches, stats = scan_and_match(cfg_test, state, parsed)
     # t1=2.05B, t2=2.3B, t3=2.1B → میانه=2.1B؛ فقط t1 زیر ۰.۹۸×میانه
-    # t4 مدل ۱۴۰۰ رد؛ t5 بدنه رد؛ t2 و t3 بالای حد نسبت رد
+    # t4 مدل ۱۴۰۰ رد؛ t5 نمونه‌ی کم رد؛ t2 و t3 بالای حد نسبت رد
     for ad, v in matches:
         send_ad(ad, {}, v)
     sent_tokens = [m[0]["token"] for m in matches]
@@ -607,7 +583,7 @@ def selftest(cfg):
 
     globals()["http_json"] = orig_http
     globals()["DIVAR_POST_URL"] = orig_post
-    print("SELFTEST OK — فیلترها: قیمت/مدل/کارکرد/بدنه/میانه همه درست کار می‌کنند")
+    print("SELFTEST OK — فیلترها: قیمت/مدل/کارکرد/میانه همه درست کار می‌کنند")
     return 0
 
 
