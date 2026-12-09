@@ -10,7 +10,7 @@
   2) کارکرد بین mileage_min_km و mileage_max_km   (۵٬۰۰۰ تا ۱۰۰٬۰۰۰)
   3) مدل ≥ year_min                      (پیش‌فرض ۱۴۰۱ یعنی بالای ۱۴۰۰)
   4) بدنه بدون رنگ (سالم، بدون رنگ‌شدگی/صافکاری/تصادف/خط‌وخش)
-  5) قیمت پایین‌تر از میانه‌ی آگهی‌های مشابه (همان مدل + همان سال ساخت)
+  5) قیمت پایین‌تر از میانه‌ی آگهی‌های مشابه (همان مدل، از همه‌ی سال‌ها)
 
 اجرا:  python bot.py            (یک‌بار اجرا و خروج — مناسب cron و Actions)
 تست:   python bot.py --selftest (بدون شبکه، با داده‌ی ساختگی)
@@ -46,7 +46,7 @@ HEADERS = {
 }
 
 FA2EN = str.maketrans("۰۱۲۳۴۵۶۷۸۹٠١٢٣٤٥٦٧٨٩", "01234567890123456789")
-JUNK_RE = re.compile(r"[\u200c\u200f\u200e\s،٬,:;()\-—–]")
+JUNK_RE = re.compile(r"[\u200c\u200f\u200e\s،٬،.:\u061b;()\-—–]")
 
 
 def log(msg):
@@ -226,7 +226,7 @@ def extract_details(raw):
         v = str(value)
         if "برندومدل" in t:
             out["brand_model"] = v
-        elif "سال تولید" in title or t == "مدل":
+        elif "سالتولید" in t or t == "مدل":
             out["year"] = v.split(" - ")[0].strip()
         elif "کارکرد" in t:
             out["km"] = to_int(v)
@@ -237,8 +237,8 @@ def extract_details(raw):
     return out
 
 
-PAINT_BAD = ("صافکاری", "تصادف", "خطوخش", "خش‌دار", "رنگ‌شدگی‌دارد", "رنگ‌دار", "رنگ‌شدگی")
-PAINT_OK = ("بدون‌رنگ", "بی‌خط‌وخش", "سالم", "رنگ‌شدگی‌ندارد", "صفر")
+PAINT_BAD = ("صافکاری", "تصادف", "خطوخش", "خشدار", "رنگشدگیدارد", "رنگدار", "رنگشدگی")
+PAINT_OK = ("بدونرنگ", "بیخطوخش", "سالم", "رنگشدگیندارد", "صفر")
 
 
 def body_without_paint(body_text, cfg):
@@ -411,6 +411,14 @@ def scan_and_match(cfg, state, ads):
             log("رد[قیمت=%s] %s | %s" % (price, ad["token"], ad["title"]))
             continue
 
+        # نمونه‌ی بازار: هر آگهیِ قیمت‌دار به میانگین مدل کمک می‌کند (حتی اگر فیلترهای بعدی را رد کند)
+        key = squash(det["brand_model"] or ad["title"])
+        cap = int(cfg.get("market_max_samples", 40))
+        samples = state["market"].setdefault(key, [])
+        samples.append(price)
+        if len(samples) > cap:
+            state["market"][key] = samples[-cap:]
+
         year = to_int(det["year"])
         if year is None:
             # جایگزین: سال داخل عنوان آگهی
@@ -437,18 +445,7 @@ def scan_and_match(cfg, state, ads):
             continue
 
         stats["matched"] += 1
-
-        key = (squash(det["brand_model"] or ad["title"]) + "|" +
-               squash(det["year"] or "نامشخص"))
         candidates.append((ad, det, price, key))
-
-    # مرحله‌ی دوم: اول همه‌ی قیمت‌های جدید به نمونه‌ها اضافه می‌شوند، بعد میانه محاسبه
-    cap = int(cfg.get("market_max_samples", 40))
-    for _, _, price, key in candidates:
-        samples = state["market"].setdefault(key, [])
-        samples.append(price)
-        if len(samples) > cap:
-            state["market"][key] = samples[-cap:]
 
     for ad, det, price, key in candidates:
         samples = state["market"].get(key) or []
@@ -536,7 +533,7 @@ def selftest(cfg):
                     ]}}]}]}
 
     details = {
-        "t1": detail("پژو ۲۰۶ تیپ ۵", "۱۴۰۲", "۴۰٬۰۰۰ کیلومتر", "بدنه سالم، رنگ‌شدگی ندارد", "۲۰۵۰۰۰۰۰۰۰۰"),
+        "t1": detail("پژو ۲۰۶ تیپ ۵", "۱۴۰۲", "۴۰٬۰۰۰ کیلومتر", "بدنه سالم، رنگ‌شدگی ندارد", "۲۰۵۰۰۰۰۰۰۰"),
         "t2": detail("پژو ۲۰۶ تیپ ۵", "۱۴۰۲", "۳۰٬۰۰۰ کیلومتر", "بدنه سالم، رنگ‌شدگی ندارد", "۲۳۰۰۰۰۰۰۰۰"),
         "t3": detail("پژو ۲۰۶ تیپ ۵", "۱۴۰۲", "۵۰٬۰۰۰ کیلومتر", "بدنه سالم، رنگ‌شدگی ندارد", "۲۱۰۰۰۰۰۰۰۰"),
         "t4": detail("پژو پارس", "۱۴۰۰", "۸۰٬۰۰۰ کیلومتر", "بدنه سالم، رنگ‌شدگی ندارد", "۲۴۰۰۰۰۰۰۰۰"),
