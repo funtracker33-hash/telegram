@@ -12,5 +12,5 @@
   "max_enrich_per_run": 25,
   "max_posts_per_run": 10,
   "seen_ttl_days": 30,
-  "first_run_seed_only": true
+  "first_run_seed_only": false
 }
