@@ -6,11 +6,13 @@
 هر اجرا آخرین آگهی‌های «سواری» دیوار را می‌گیرد و فقط آگهی‌هایی که
 همه‌ی این شرط‌ها را دارند به کانال می‌فرستد:
 
-  1) قیمت ≥ price_min_toman              (پیش‌فرض ۲٬۰۰۰٬۰۰۰٬۰۰۰ تومان)
-  2) کارکرد بین mileage_min_km و mileage_max_km   (۵٬۰۰۰ تا ۱۰۰٬۰۰۰)
+  1) قیمت ≥ price_min_toman              (پیش‌فرض ۲,۰۰۰,۰۰۰,۰۰۰ تومان)
+  2) کارکرد بین mileage_min_km و mileage_max_km   (۵,۰۰۰ تا ۱۰۰,۰۰۰)
   3) مدل ≥ year_min                      (پیش‌فرض ۱۴۰۱ یعنی بالای ۱۴۰۰)
   4) بدنه بدون رنگ (سالم، بدون رنگ‌شدگی/صافکاری/تصادف/خط‌وخش)
   5) قیمت پایین‌تر از میانه‌ی آگهی‌های مشابه (همان مدل، از همه‌ی سال‌ها)
+
+اجرای سراسری: درخواست جستجو فیلد شهر (city_ids) ندارد → نتایج از «کل ایران» است.
 
 اجرا:  python bot.py            (یک‌بار اجرا و خروج — مناسب cron و Actions)
 تست:   python bot.py --selftest (بدون شبکه، با داده‌ی ساختگی)
@@ -27,6 +29,7 @@ import sys
 import time
 import urllib.error
 import urllib.request
+from collections import Counter
 from datetime import datetime, timezone
 
 BASE_DIR = os.path.dirname(os.path.abspath(__file__))
@@ -109,6 +112,7 @@ def number_range(min_v, max_v):
 
 
 def build_search_payload(cfg):
+    # بدون هیچ فیلد شهر → جستجو در کل ایران انجام می‌شود.
     return {
         "search_data": {
             "form_data": {
@@ -183,6 +187,8 @@ def search_divar(cfg):
         if not last_date:
             break
         time.sleep(2)
+    city_counts = Counter((a.get("city") or "نامشخص") for a in ads)
+    log("شهرها: %s" % json.dumps(city_counts.most_common(15), ensure_ascii=False))
     return ads
 
 
@@ -238,7 +244,7 @@ def extract_details(raw):
 
 
 PAINT_BAD = ("صافکاری", "تصادف", "خطوخش", "خشدار", "رنگشدگیدارد", "رنگدار", "رنگشدگی")
-PAINT_OK = ("بدونرنگ", "بیخطوخش", "سالم", "رنگشدگیندارد", "صفر")
+PAINT_OK = ("بدونرنگ", "بیخط‌وخش", "سالم", "رنگشدگیندارد", "صفر")
 
 
 def body_without_paint(body_text, cfg):
@@ -544,7 +550,7 @@ def selftest(cfg):
         row("t2", "پژو ۲۰۶ تیپ ۵، مدل ۱۴۰۲", "۲٬۳۰۰٬۰۰۰٬۰۰۰", "۳۰٬۰۰۰"),
         row("t3", "پژو ۲۰۶ تیپ ۵، مدل ۱۴۰۲", "۲٬۱۰۰٬۰۰۰٬۰۰۰", "۵۰٬۰۰۰"),
         row("t4", "پژو پارس، مدل ۱۴۰۰", "۲٬۴۰۰٬۰۰۰٬۰۰۰", "۸۰٬۰۰۰"),
-        row("t5", "پژو پارس، مدل ۱۴۰۲", "۱۵۰٬۰۰۰", "۲۰٬۰۰۰"),
+        row("t5", "پژو پارس، مدل ۱۴۰۲", "۱٬۵۰۰٬۰۰۰", "۲۰٬۰۰۰"),
     ]
 
     def detail(brand, year, km, body, price):
