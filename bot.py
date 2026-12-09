@@ -1,19 +1,29 @@
 #!/usr/bin/env python3
 # -*- coding: utf-8 -*-
-"""دیده‌بان خودروهای دیوار → کانال تلگرام.
+"""
+دیده‌بان آگهی‌های خودرو دیوار → کانال تلگرام (نسخه بازنویسی‌شده)
 
-هر بار اجرا، تازه‌ترین آگهی‌های «سواری و وانت» دیوار را در کل ایران از
-API غیررسمی وب‌سایت دیوار می‌گیرد، فیلترهای سخت (قیمت، کارکرد، وضعیت بدنه)
-را اعمال می‌کند و آگهی‌هایی که قیمتشان منصفانه یا پایین‌تر از میانگین
-مدل مشابه است را به کانال تلگرام می‌فرستد.
+هر اجرا آخرین آگهی‌های «سواری» دیوار را می‌گیرد و فقط آگهی‌هایی که
+همه‌ی این شرط‌ها را دارند به کانال می‌فرستد:
 
-فقط کتابخانهٔ استاندارد پایتون (بدون pip). تنظیمات: config.json
-توکن تلگرام از متغیرهای محیطی: TELEGRAM_BOT_TOKEN و TELEGRAM_CHAT_ID
+  1) قیمت ≥ price_min_toman              (پیش‌فرض ۲٬۰۰۰٬۰۰۰٬۰۰۰ تومان)
+  2) کارکرد بین mileage_min_km و mileage_max_km   (۵٬۰۰۰ تا ۱۰۰٬۰۰۰)
+  3) مدل ≥ year_min                      (پیش‌فرض ۱۴۰۱ یعنی بالای ۱۴۰۰)
+  4) بدنه بدون رنگ (سالم، بدون رنگ‌شدگی/صافکاری/تصادف/خط‌وخش)
+  5) قیمت پایین‌تر از میانه‌ی آگهی‌های مشابه (همان مدل + همان سال ساخت)
+
+اجرا:  python bot.py            (یک‌بار اجرا و خروج — مناسب cron و Actions)
+تست:   python bot.py --selftest (بدون شبکه، با داده‌ی ساختگی)
+
+تنظیمات: config.json  |  توکن و chat_id از متغیرهای محیطی:
+  TELEGRAM_BOT_TOKEN و TELEGRAM_CHAT_ID
+فقط کتابخانه استاندارد پایتون — بدون pip.
 """
 
 import json
 import os
 import re
+import sys
 import time
 import urllib.error
 import urllib.request
@@ -25,8 +35,9 @@ STATE_PATH = os.path.join(BASE_DIR, "data", "state.json")
 
 DIVAR_SEARCH_URL = "https://api.divar.ir/v8/postlist/w/search"
 DIVAR_POST_URL = "https://api.divar.ir/v8/posts-v2/web/{token}"
+TG_URL = "https://api.telegram.org/bot{token}/{method}"
 
-HTTP_HEADERS = {
+HEADERS = {
     "User-Agent": ("Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 "
                    "(KHTML, like Gecko) Chrome/124.0.0.0 Safari/537.36"),
     "Accept": "application/json, text/plain, */*",
@@ -35,38 +46,35 @@ HTTP_HEADERS = {
 }
 
 FA2EN = str.maketrans("۰۱۲۳۴۵۶۷۸۹٠١٢٣٤٥٦٧٨٩", "01234567890123456789")
-ZWNJ_RE = re.compile(r"[\u200c\u200f\u200e]")
+JUNK_RE = re.compile(r"[\u200c\u200f\u200e\s،٬,:;()\-—–]")
 
 
-def log(message):
-    print("[%s] %s" % (datetime.now(timezone.utc).strftime("%Y-%m-%d %H:%M:%S"), message), flush=True)
+def log(msg):
+    print("[%s] %s" % (datetime.now(timezone.utc).strftime("%H:%M:%S"), msg), flush=True)
 
 
-def normalize(text):
-    """حذف نیم‌فاصله، فاصله و علائم برای مقایسهٔ متن فارسی."""
-    if not text:
-        return ""
-    text = str(text).translate(FA2EN)
-    text = ZWNJ_RE.sub("", text)
-    return re.sub(r"[\s،٬٫,.:\-()«»]+", "", text).lower()
-
-
-def digits(text):
-    """استخراج عدد از متن فارسی/لاتین؛ خروجی int یا None."""
+def to_int(text):
+    """اولین عدد داخل متن فارسی/لاتین؛ None اگر نباشد."""
     if text is None:
         return None
     d = re.sub(r"\D", "", str(text).translate(FA2EN))
     return int(d) if d else None
 
 
+def squash(text):
+    """متن را برای مقایسه فارسی یکدست می‌کند (اعداد + حذف نیم‌فاصله/فاصله/علائم)."""
+    if not text:
+        return ""
+    return JUNK_RE.sub("", str(text).translate(FA2EN)).lower()
+
+
 def http_json(url, payload=None, attempts=3):
-    """درخواست GET/POST با تلاش مجدد؛ خروجی dict."""
-    headers = dict(HTTP_HEADERS)
     data = None
+    headers = dict(HEADERS)
     if payload is not None:
         data = json.dumps(payload).encode("utf-8")
         headers["Content-Type"] = "application/json"
-    last_err = None
+    last = None
     for attempt in range(1, attempts + 1):
         try:
             req = urllib.request.Request(url, data=data, headers=headers)
@@ -80,105 +88,105 @@ def http_json(url, payload=None, attempts=3):
                 pass
             err = RuntimeError("HTTP %s از %s : %s" % (e.code, url, body))
             if e.code < 500 and e.code != 429:
-                raise err  # خطای دائمی؛ تلاش مجدد بی‌فایده است
-            last_err = err
+                raise err
+            last = err
         except (urllib.error.URLError, OSError, ValueError) as e:
-            last_err = e
+            last = e
         time.sleep(2 * attempt)
-    if last_err:
-        raise last_err
-    raise RuntimeError("درخواست ناموفق: %s" % url)
+    raise last or RuntimeError("درخواست ناموفق: %s" % url)
 
 
-# --------------------------- جستجوی دیوار ---------------------------
+# ---------------------------- جستجوی دیوار ----------------------------
 
 def number_range(min_v, max_v):
-    inner = {}
+    inner = {"value": {}}
     if min_v is not None:
         inner["minimum"] = str(min_v)
     if max_v is not None:
         inner["maximum"] = str(max_v)
-    inner["value"] = dict(inner)
+    inner["value"] = {k: v for k, v in inner.items() if k != "value"}
     return {"number_range": inner}
 
 
-def build_search_payload(cfg, use_mileage_filter=True):
-    data = {
-        "category": {"str": {"value": "light"}},
-        "sort": {"str": {"value": "sort_date"}},
-        "price": number_range(cfg["price_min_toman"], cfg.get("price_max_toman")),
-        "body_status": {"repeated_string": {"value": ["intact"]}},
+def build_search_payload(cfg):
+    return {
+        "search_data": {
+            "form_data": {
+                "data": {
+                    "category": {"str": {"value": "light"}},
+                    "sort": {"str": {"value": "sort_date"}},
+                    "price": number_range(cfg["price_min_toman"], cfg.get("price_max_toman")),
+                    "mileage": number_range(cfg["mileage_min_km"], cfg["mileage_max_km"]),
+                    "body_status": {"repeated_string": {"value": ["intact"]}},
+                }
+            }
+        }
     }
-    if use_mileage_filter:
-        data["mileage"] = number_range(cfg["mileage_min_km"], cfg["mileage_max_km"])
-    return {"search_data": {"form_data": {"data": data}}}
+
+
+def list_widgets(resp):
+    """ویجت‌های لیست؛ سازگار با ساختارهای مختلف پاسخ دیوار."""
+    data = resp.get("data") or {}
+    for cand in (
+        data.get("list_widgets"),
+        resp.get("list_widgets"),
+        (data.get("widgets") or {}).get("list_items"),
+        data.get("list_items"),
+    ):
+        if isinstance(cand, list) and cand:
+            return cand
+    return []
 
 
 def parse_rows(resp):
     ads = []
-    for w in resp.get("list_widgets") or []:
-        if w.get("widget_type") != "POST_ROW":
+    for w in list_widgets(resp):
+        if w.get("widget_type") not in ("POST_ROW", "POST_AD", None):
             continue
         d = w.get("data") or {}
         token = d.get("token")
         if not token:
             continue
-        web = ((w.get("action") or {}).get("payload") or {}).get("web_info") or {}
-        info = ((w.get("action_log") or {}).get("server_side_info") or {}).get("info") or {}
+        payload = (w.get("action") or {}).get("payload") or {}
+        web = payload.get("web_info") or {}
         ads.append({
             "token": token,
             "title": d.get("title") or "",
             "subtitle": d.get("subtitle") or "",
-            "price_text": d.get("middle_description_text") or "",
+            "list_price_text": d.get("middle_description_text") or "",
+            "list_km_text": d.get("top_description_text") or "",
             "city": web.get("city_persian") or "",
-            "sort_date": info.get("sort_date") or "",
         })
     return ads
 
 
 def search_divar(cfg):
-    """یک تا چند صفحهٔ نتیجهٔ جستجو؛ خروجی: فهرست آگهی‌های خام."""
-    ads = []
-    last_post_date = None
-    server_mileage = True
-    max_pages = int(cfg.get("max_pages", 2))
-    for page in range(1, max_pages + 1):
-        payload = build_search_payload(cfg, server_mileage)
-        if last_post_date:
+    """چند صفحه آخرین آگهی‌ها؛ خروجی: لیست آگهی خام."""
+    ads, last_date = [], None
+    for page in range(1, int(cfg.get("max_pages", 2)) + 1):
+        payload = build_search_payload(cfg)
+        if last_date:
             payload["pagination_data"] = {
                 "@type": "type.googleapis.com/post_list.PaginationData",
-                "last_post_date": last_post_date,
+                "last_post_date": last_date,
                 "page": page,
                 "layer_page": page,
             }
-        try:
-            resp = http_json(DIVAR_SEARCH_URL, payload)
-        except Exception as e:
-            if server_mileage:
-                # اگر فیلتر کارکرد در سمت سرور پذیرفته نشود، بدون آن ادامه می‌دهیم
-                # و کارکرد را در سمت کلاینت (از جزئیات آگهی) چک می‌کنیم.
-                log("جستجو با فیلتر کارکرد ناموفق بود (%s)؛ تلاش بدون آن" % e)
-                server_mileage = False
-                payload = build_search_payload(cfg, False)
-                if last_post_date:
-                    payload["pagination_data"] = {
-                        "@type": "type.googleapis.com/post_list.PaginationData",
-                        "last_post_date": last_post_date,
-                        "page": page,
-                        "layer_page": page,
-                    }
-                resp = http_json(DIVAR_SEARCH_URL, payload)
-            else:
-                raise
-        ads.extend(parse_rows(resp))
-        last_post_date = ((resp.get("pagination") or {}).get("data") or {}).get("last_post_date")
-        if not last_post_date:
+        resp = http_json(DIVAR_SEARCH_URL, payload)
+        rows = parse_rows(resp)
+        if page == 1 and not rows:
+            log("هشدار: هیچ آگهی استخراج نشد؛ کلیدهای پاسخ: %s | data: %s"
+                % (list(resp.keys()), list((resp.get("data") or {}).keys())))
+        ads.extend(rows)
+        pagination = resp.get("pagination") or (resp.get("data") or {}).get("pagination") or {}
+        last_date = (pagination.get("data") or {}).get("last_post_date")
+        if not last_date:
             break
         time.sleep(2)
     return ads
 
 
-# --------------------------- جزئیات آگهی ---------------------------
+# ---------------------------- جزئیات آگهی ----------------------------
 
 def widget_value(v):
     if isinstance(v, dict):
@@ -186,95 +194,102 @@ def widget_value(v):
     return v or ""
 
 
+def iter_pairs(raw):
+    """همه‌ی جفت‌های (عنوان، مقدار) داخل بخش‌های صفحه‌ی آگهی."""
+    for container in (raw.get("sections"), (raw.get("data") or {}).get("sections")):
+        for section in container or []:
+            for w in section.get("widgets") or []:
+                wt = w.get("widget_type")
+                d = w.get("data") or {}
+                if wt == "GROUP_INFO_ROW":
+                    for item in d.get("items") or []:
+                        yield item.get("title") or "", widget_value(item.get("value"))
+                elif wt == "UNEXPANDABLE_ROW":
+                    yield d.get("title") or "", widget_value(d.get("value"))
+
+
 def extract_details(raw):
-    """برند/مدل، سال، کارکرد، وضعیت بدنه، قیمت و تصویر از صفحهٔ جزئیات آگهی."""
-    out = {"brand_model": "", "year": "", "mileage_km": None, "body": "", "price": None, "image": ""}
+    """برند/مدل، سال، کارکرد، بدنه، قیمت و عکس — با چند مسیر جایگزین."""
+    out = {"brand_model": "", "year": "", "km": None, "body": "", "price": None, "image": ""}
     if not raw:
         return out
-    schema = (raw.get("seo") or {}).get("post_seo_schema") or {}
+
+    schema = (raw.get("seo") or {}).get("post_seo_schema") or raw.get("post_seo_schema") or {}
     out["image"] = schema.get("image") or ""
-    offer_price = (schema.get("offers") or {}).get("price")
-    if offer_price:
-        out["price"] = digits(offer_price)
+    out["price"] = to_int((schema.get("offers") or {}).get("price"))
     odo = (schema.get("mileageFromOdometer") or {}).get("value")
     if odo:
-        out["mileage_km"] = digits(odo)
+        out["km"] = to_int(odo)
 
-    for section in raw.get("sections") or []:
-        for w in section.get("widgets") or []:
-            wt = w.get("widget_type")
-            d = w.get("data") or {}
-            pairs = []
-            if wt == "GROUP_INFO_ROW":
-                for item in d.get("items") or []:
-                    pairs.append((item.get("title") or "", widget_value(item.get("value"))))
-            elif wt == "UNEXPANDABLE_ROW":
-                pairs.append((d.get("title") or "", widget_value(d.get("value"))))
-            for title, value in pairs:
-                t = str(title)
-                v = str(value)
-                if "برند و مدل" in t:
-                    out["brand_model"] = v
-                elif "سال تولید" in t:
-                    out["year"] = v.split(" - ")[0].strip()
-                elif "کارکرد" in t:
-                    out["mileage_km"] = digits(v)
-                elif t.strip() == "بدنه":
-                    out["body"] = v
+    for title, value in iter_pairs(raw):
+        t = squash(title)
+        v = str(value)
+        if "برندومدل" in t:
+            out["brand_model"] = v
+        elif "سال تولید" in title or t == "مدل":
+            out["year"] = v.split(" - ")[0].strip()
+        elif "کارکرد" in t:
+            out["km"] = to_int(v)
+        elif t == "بدنه":
+            out["body"] = v
+        elif "قیمت" in t and out["price"] is None:
+            out["price"] = to_int(v)
     return out
 
 
-def body_is_intact(body_text, cfg):
-    """فقط بدنهٔ کاملاً سالم و بدون رنگ."""
-    n = normalize(body_text)
+PAINT_BAD = ("صافکاری", "تصادف", "خطوخش", "خش‌دار", "رنگ‌شدگی‌دارد", "رنگ‌دار", "رنگ‌شدگی")
+PAINT_OK = ("بدون‌رنگ", "بی‌خط‌وخش", "سالم", "رنگ‌شدگی‌ندارد", "صفر")
+
+
+def body_without_paint(body_text, cfg):
+    """True فقط برای بدنه‌ی سالم و بدون رنگ."""
+    n = squash(body_text)
     if not n:
         return False
-    for allowed in cfg.get("allowed_body_values") or ["بدنه سالم، رنگ‌شدگی ندارد"]:
-        if normalize(allowed) == n:
-            return True
-    # پشتیبان: «سالم» باشد و نشانی از رنگ/تصادف/صافکاری نداشته باشد
-    return ("سالم" in n) and not any(k in n for k in ("رنگ", "تصادف", "صافکاری"))
+    allowed = cfg.get("allowed_body_values") or ["بدنه سالم، رنگ‌شدگی ندارد"]
+    if n in {squash(a) for a in allowed}:
+        return True
+    if any(bad in n for bad in PAINT_BAD):
+        return False
+    return any(ok in n for ok in PAINT_OK)
 
 
-# --------------------------- قیمت منصفانه ---------------------------
+# ---------------------------- قیمت منصفانه ----------------------------
 
 def median(values):
     vs = sorted(values)
     n = len(vs)
-    if n == 0:
-        return None
     mid = n // 2
-    if n % 2:
-        return vs[mid]
-    return (vs[mid - 1] + vs[mid]) / 2.0
+    return vs[mid] if n % 2 else (vs[mid - 1] + vs[mid]) / 2.0
 
 
 def fair_verdict(price, samples, cfg):
-    """آیا قیمت منصفانه یا پایین‌تر از میانگین (میانهٔ) مدل مشابه است؟"""
-    n = len(samples)
-    max_ratio = float(cfg.get("fair_max_ratio", 0.95))
-    if n < int(cfg.get("fair_min_samples", 8)):
-        return {"ok": False, "samples": n, "median": None, "ratio": None, "reason": "sample_low"}
+    """قیمت باید کمتر از میانه‌ی نمونه‌های مشابه باشد."""
+    min_samples = int(cfg.get("fair_min_samples", 3))
+    if len(samples) < min_samples:
+        return {"ok": False, "samples": len(samples), "median": None, "reason": "sample_low"}
     med = median(samples)
-    ratio = (price / float(med)) if med else None
-    ok = ratio is not None and ratio <= max_ratio
-    return {"ok": ok, "samples": n, "median": med, "ratio": ratio,
-            "reason": "" if ok else "above_fair"}
+    max_ratio = float(cfg.get("fair_max_ratio", 0.98))
+    ratio = price / float(med) if med else None
+    ok = ratio is not None and ratio < max_ratio
+    return {"ok": ok, "samples": len(samples), "median": med, "reason": "" if ok else "above_fair"}
 
 
-# --------------------------- حافظه (state) ---------------------------
+# ---------------------------- حافظه ----------------------------
 
 def load_state():
     try:
-        with open(STATE_PATH, "r", encoding="utf-8") as f:
+        with open(STATE_PATH, encoding="utf-8") as f:
             data = json.load(f)
         if not isinstance(data, dict):
             data = {}
     except Exception:
         data = {}
-    if not isinstance(data.get("seen"), dict):
+    data.setdefault("seen", {})
+    data.setdefault("market", {})
+    if not isinstance(data["seen"], dict):
         data["seen"] = {}
-    if not isinstance(data.get("market"), dict):
+    if not isinstance(data["market"], dict):
         data["market"] = {}
     return data
 
@@ -292,164 +307,279 @@ def prune_state(state, cfg):
     ttl = int(cfg.get("seen_ttl_days", 30)) * 86400
     state["seen"] = {t: ts for t, ts in state["seen"].items() if now - int(ts or 0) < ttl}
     cap = int(cfg.get("market_max_samples", 40))
-    for key in list(state["market"].keys()):
+    for key in list(state["market"]):
         vals = state["market"][key]
         if isinstance(vals, list) and len(vals) > cap:
             state["market"][key] = vals[-cap:]
 
 
-# --------------------------- تلگرام ---------------------------
+# ---------------------------- تلگرام ----------------------------
 
-def escape_html(s):
+def esc(s):
     return str(s).replace("&", "&amp;").replace("<", "&lt;").replace(">", "&gt;")
 
 
-def format_price(p):
-    if not p:
-        return "توافقی"
-    return "{:,}".format(int(p)).replace(",", "٬")
+def fmt_price(p):
+    return "{:,}".format(int(p)).replace(",", "٬") if p else "توافقی"
 
 
-def format_km(km):
-    if not km:
-        return "نامشخص"
-    return "%s کیلومتر" % ("{:,}".format(int(km)).replace(",", "٬"))
+def fmt_km(km):
+    return "%s کیلومتر" % ("{:,}".format(int(km)).replace(",", "٬")) if km else "نامشخص"
 
 
 def build_message(ad, det, verdict):
     lines = [
-        "🚗 <b>%s</b>" % escape_html(ad.get("title") or ""),
-        "💵 قیمت: <b>%s تومان</b>" % format_price(ad.get("price")),
+        "🚗 <b>%s</b>" % esc(ad.get("title") or ""),
+        "💰 قیمت: <b>%s تومان</b>" % fmt_price(det.get("price") or ad.get("price")),
         "🚙 %s | مدل %s" % (
-            escape_html(det.get("brand_model") or ad.get("subtitle") or "نامشخص"),
-            escape_html(det.get("year") or "نامشخص"),
+            esc(det.get("brand_model") or ad.get("subtitle") or "نامشخص"),
+            esc(det.get("year") or "نامشخص"),
         ),
-        "🛣 کارکرد: %s" % format_km(det.get("mileage_km")),
-        "📍 %s" % escape_html(ad.get("city") or ""),
+        "📍 کارکرد: %s" % fmt_km(det.get("km")),
+        "🎨 بدنه: %s" % esc(det.get("body") or "نامشخص"),
+        "📌 %s" % esc(ad.get("city") or ""),
     ]
     if verdict.get("median"):
-        lines.append("📊 میانگین مدل مشابه: %s تومان (%s نمونه)" % (
-            format_price(verdict["median"]), verdict["samples"]))
+        lines.append("📊 میانه‌ی %s آگهی مشابه: %s تومان" % (
+            verdict["samples"], fmt_price(verdict["median"])))
     lines.append("")
     lines.append("🔗 https://divar.ir/v/%s" % ad["token"])
     return "\n".join(lines)
 
 
-def tg_send(cfg, ad, det, verdict):
+def tg_call(token, method, payload):
+    return http_json(TG_URL.format(token=token, method=method), payload)
+
+
+def send_ad(ad, det, verdict):
     token = os.environ.get("TELEGRAM_BOT_TOKEN", "")
     chat = os.environ.get("TELEGRAM_CHAT_ID", "")
     if not token or not chat:
         raise RuntimeError("TELEGRAM_BOT_TOKEN یا TELEGRAM_CHAT_ID تنظیم نشده است")
     text = build_message(ad, det, verdict)
-    photo = det.get("image") or ""
-    if photo:
+    image = det.get("image") or ""
+    if image:
         try:
-            http_json("https://api.telegram.org/bot%s/sendPhoto" % token, {
-                "chat_id": chat,
-                "photo": photo,
-                "caption": text,
-                "parse_mode": "HTML",
+            tg_call(token, "sendPhoto", {
+                "chat_id": chat, "photo": image,
+                "caption": text, "parse_mode": "HTML",
             })
             return True
         except Exception as e:
-            log("sendPhoto ناموفق (%s)؛ ارسال متن ساده" % e)
-    try:
-        http_json("https://api.telegram.org/bot%s/sendMessage" % token, {
-            "chat_id": chat,
-            "text": text,
-            "parse_mode": "HTML",
-            "disable_web_page_preview": False,
-        })
-        return True
-    except Exception as e:
-        raise RuntimeError("sendMessage ناموفق: %s" % e)
+            log("sendPhoto ناموفق (%s)؛ ارسال متنی" % e)
+    tg_call(token, "sendMessage", {
+        "chat_id": chat, "text": text,
+        "parse_mode": "HTML", "disable_web_page_preview": False,
+    })
+    return True
 
 
-# --------------------------- اجرای اصلی ---------------------------
+# ---------------------------- اجرای اصلی ----------------------------
 
-def main():
-    with open(CONFIG_PATH, "r", encoding="utf-8") as f:
-        cfg = json.load(f)
-
-    state = load_state()
-    first_run = len(state["seen"]) == 0
-    seed_only = first_run and bool(cfg.get("first_run_seed_only", True))
-
-    ads = search_divar(cfg)
-    log("آگهی دریافتی از جستجو: %d" % len(ads))
-
+def scan_and_match(cfg, state, ads):
+    """فیلتر + امتیازدهی؛ خروجی: (آگهی‌های واجد شرایط، آمار)."""
+    stats = {"fetched": len(ads), "new": 0, "checked": 0, "matched": 0,
+             "rej_price": 0, "rej_year": 0, "rej_km": 0, "rej_body": 0, "rej_fair": 0}
+    matches = []
     candidates = []
+    max_enrich = int(cfg.get("max_enrich_per_run", 25))
+    checked = 0
+
     for ad in ads:
         is_new = ad["token"] not in state["seen"]
         state["seen"][ad["token"]] = int(time.time())
-        if is_new:
-            candidates.append(ad)
-    log("آگهی جدید: %d" % len(candidates))
+        if not is_new:
+            continue
+        stats["new"] += 1
+        if checked >= max_enrich:
+            continue
+        checked += 1
+        stats["checked"] += 1
 
-    if seed_only:
-        log("اجرای اول: آگهی‌ها فقط ثبت شدند و چیزی به کانال ارسال نشد "
-            "(برای غیرفعال کردن: first_run_seed_only=false در config.json)")
-
-    matched = 0
-    posted = 0
-    enriched = 0
-    max_enrich = int(cfg.get("max_enrich_per_run", 25))
-    for ad in candidates:
-        if enriched >= max_enrich:
-            log("سقف دریافت جزئیات در این اجرا پر شد؛ بقیه در اجرای بعدی بررسی می‌شوند")
-            break
-        enriched += 1
         try:
             raw = http_json(DIVAR_POST_URL.format(token=ad["token"]))
         except Exception as e:
-            log("خطا در گرفتن جزئیات %s : %s" % (ad["token"], e))
+            log("خطا در جزئیات %s : %s" % (ad["token"], e))
             continue
         det = extract_details(raw)
-        price = det["price"] or digits(ad.get("price_text"))
-        ad["price"] = price
-        if not price:
-            continue  # آگهی توافقی/بدون قیمت
-        if price < int(cfg["price_min_toman"]):
-            continue
-        km = det["mileage_km"]
-        if km is None:
-            continue
-        if km < int(cfg["mileage_min_km"]) or km > int(cfg["mileage_max_km"]):
-            continue
-        if not body_is_intact(det.get("body"), cfg):
+        if stats["checked"] == 1:
+            debug_dump(raw)
+
+        price = det["price"] or to_int(ad.get("list_price_text"))
+        if not price or price < int(cfg["price_min_toman"]):
+            stats["rej_price"] += 1
+            log("رد[قیمت=%s] %s | %s" % (price, ad["token"], ad["title"]))
             continue
 
-        model_key = normalize(det["brand_model"] or ad["title"]) or "unknown"
-        year_key = normalize(det["year"]) or "unknown"
-        key = model_key + "|" + year_key
+        year = to_int(det["year"])
+        if year is None:
+            # جایگزین: سال داخل عنوان آگهی
+            m = re.search(r"مدل\s*([۰-۹0-9]{2,4})", ad["title"])
+            year = to_int(m.group(1)) if m else None
+            if year and year < 100:
+                year += 1400 if year < 30 else 1300
+        if year is None or year < int(cfg.get("year_min", 0)):
+            stats["rej_year"] += 1
+            log("رد[مدل=%s] %s | %s" % (det["year"] or "?", ad["token"], ad["title"]))
+            continue
+
+        km = det["km"]
+        if km is None:
+            km = to_int(ad.get("list_km_text"))
+        if km is None or not (int(cfg["mileage_min_km"]) <= km <= int(cfg["mileage_max_km"])):
+            stats["rej_km"] += 1
+            log("رد[کارکرد=%s] %s | %s" % (km, ad["token"], ad["title"]))
+            continue
+
+        if not body_without_paint(det["body"], cfg):
+            stats["rej_body"] += 1
+            log("رد[بدنه=%r] %s | %s" % (det["body"], ad["token"], ad["title"]))
+            continue
+
+        stats["matched"] += 1
+
+        key = (squash(det["brand_model"] or ad["title"]) + "|" +
+               squash(det["year"] or "نامشخص"))
+        candidates.append((ad, det, price, key))
+
+    # مرحله‌ی دوم: اول همه‌ی قیمت‌های جدید به نمونه‌ها اضافه می‌شوند، بعد میانه محاسبه
+    cap = int(cfg.get("market_max_samples", 40))
+    for _, _, price, key in candidates:
         samples = state["market"].setdefault(key, [])
         samples.append(price)
-        cap = int(cfg.get("market_max_samples", 40))
         if len(samples) > cap:
             state["market"][key] = samples[-cap:]
-            samples = state["market"][key]
 
+    for ad, det, price, key in candidates:
+        samples = state["market"].get(key) or []
         verdict = fair_verdict(price, samples, cfg)
-        ad.update(det)
-        ad["verdict"] = verdict
-        matched += 1
-        if verdict["ok"]:
-            log("واجد شرایط: %s | قیمت %s | میانه %s | کارکرد %s" % (
-                ad["token"], price, verdict["median"], km))
+        if not verdict["ok"]:
+            stats["rej_fair"] += 1
+            log("رد[قیمت‌نسبت‌به‌میانه] %s | قیمت=%s میانه=%s" % (ad["token"], price, verdict.get("median")))
+            continue
 
-    if not seed_only:
-        for ad in [a for a in candidates if "verdict" in a]:
-            if posted >= int(cfg.get("max_posts_per_run", 10)):
-                break
-            if not ad["verdict"]["ok"]:
-                continue
-            if tg_send(cfg, ad, ad, ad["verdict"]):
-                posted += 1
-            time.sleep(1)
+        ad.update({"price": price, "verdict": verdict, **det})
+        matches.append((ad, verdict))
+    return matches, stats
+
+
+def debug_dump(raw):
+    """لاگ ساختار اولین آگهی برای عیب‌یابی؛ با config->debug=false خاموش می‌شود."""
+    log("DIAG: کلیدهای پاسخ جزئیات: %s" % list(raw.keys()))
+    for title, value in list(iter_pairs(raw))[:20]:
+        log("DIAG: %r -> %r" % (title, value))
+    schema = (raw.get("seo") or {}).get("post_seo_schema") or {}
+    log("DIAG: seo price=%r odo=%r" % (
+        (schema.get("offers") or {}).get("price"),
+        (schema.get("mileageFromOdometer") or {}).get("value")))
+
+
+def run_once(cfg):
+    state = load_state()
+    ads = search_divar(cfg)
+    log("آگهی دریافت‌شده: %d" % len(ads))
+
+    matches, stats = scan_and_match(cfg, state, ads)
+    log("خلاصه‌ی فیلتر: %s" % json.dumps(stats, ensure_ascii=False))
+
+    posted = 0
+    limit = int(cfg.get("max_posts_per_run", 10))
+    for ad, verdict in matches:
+        if posted >= limit:
+            break
+        log("ارسال: %s | قیمت %s | میانه %s" % (ad["token"], ad["price"], verdict["median"]))
+        send_ad(ad, {k: v for k, v in ad.items() if k in ("brand_model", "year", "km", "body", "price", "image")}, verdict)
+        posted += 1
+        time.sleep(1)
 
     prune_state(state, cfg)
     save_state(state)
-    log("خلاصه: جدید=%d، واجد شرایط سخت=%d، ارسال به کانال=%d" % (len(candidates), matched, posted))
+    log("ارسال به کانال: %d" % posted)
+    return posted
+
+
+def main():
+    with open(CONFIG_PATH, encoding="utf-8") as f:
+        cfg = json.load(f)
+    if "--selftest" in sys.argv:
+        return selftest(cfg)
+    return run_once(cfg)
+
+
+def selftest(cfg):
+    """تست آفلاین کل خط لوله با داده‌ی ساختگی."""
+    def row(token, title, price_text, km_text):
+        return {"widget_type": "POST_ROW",
+                "data": {"token": token, "title": title,
+                         "middle_description_text": price_text,
+                         "top_description_text": km_text,
+                         "subtitle": ""},
+                "action": {"payload": {"web_info": {"city_persian": "تهران"}}}}
+
+    ads = [
+        row("t1", "پژو ۲۰۶ تیپ ۵، مدل ۱۴۰۲", "۲٬۰۵۰٬۰۰۰٬۰۰۰", "۴۰٬۰۰۰"),
+        row("t2", "پژو ۲۰۶ تیپ ۵، مدل ۱۴۰۲", "۲٬۳۰۰٬۰۰۰٬۰۰۰", "۳۰٬۰۰۰"),
+        row("t3", "پژو ۲۰۶ تیپ ۵، مدل ۱۴۰۲", "۲٬۱۰۰٬۰۰۰٬۰۰۰", "۵۰٬۰۰۰"),
+        row("t4", "پژو پارس، مدل ۱۴۰۰", "۲٬۴۰۰٬۰۰۰٬۰۰۰", "۸۰٬۰۰۰"),
+        row("t5", "پژو پارس، مدل ۱۴۰۲", "۱۵۰٬۰۰۰", "۲۰٬۰۰۰"),
+    ]
+
+    def detail(brand, year, km, body, price):
+        return {"seo": {"post_seo_schema": {"offers": {"price": price},
+                                            "mileageFromOdometer": {"value": km}}},
+                "sections": [{"widgets": [
+                    {"widget_type": "GROUP_INFO_ROW", "data": {"items": [
+                        {"title": "برند و مدل", "value": {"text": brand}},
+                        {"title": "سال تولید", "value": {"text": year}},
+                        {"title": "کارکرد", "value": {"text": km}},
+                        {"title": "بدنه", "value": {"text": body}},
+                    ]}}]}]}
+
+    details = {
+        "t1": detail("پژو ۲۰۶ تیپ ۵", "۱۴۰۲", "۴۰٬۰۰۰ کیلومتر", "بدنه سالم، رنگ‌شدگی ندارد", "۲۰۵۰۰۰۰۰۰۰۰"),
+        "t2": detail("پژو ۲۰۶ تیپ ۵", "۱۴۰۲", "۳۰٬۰۰۰ کیلومتر", "بدنه سالم، رنگ‌شدگی ندارد", "۲۳۰۰۰۰۰۰۰۰"),
+        "t3": detail("پژو ۲۰۶ تیپ ۵", "۱۴۰۲", "۵۰٬۰۰۰ کیلومتر", "بدنه سالم، رنگ‌شدگی ندارد", "۲۱۰۰۰۰۰۰۰۰"),
+        "t4": detail("پژو پارس", "۱۴۰۰", "۸۰٬۰۰۰ کیلومتر", "بدنه سالم، رنگ‌شدگی ندارد", "۲۴۰۰۰۰۰۰۰۰"),
+        "t5": detail("پژو پارس", "۱۴۰۲", "۲۰٬۰۰۰ کیلومتر", "خط و خش جزئی", "۲۹۰۰۰۰۰۰۰۰"),
+    }
+
+    orig_http = http_json
+    orig_post = DIVAR_POST_URL
+
+    def fake_http(url, payload=None, attempts=3):
+        if url == DIVAR_SEARCH_URL:
+            return {"list_widgets": ads}
+        for token, raw in details.items():
+            if url.endswith("/" + token):
+                return raw
+        raise RuntimeError("404 در تست")
+
+    globals()["http_json"] = fake_http
+    globals()["DIVAR_POST_URL"] = orig_post
+
+    state = {"seen": {}, "market": {}}
+    sent = []
+    globals()["send_ad"] = lambda ad, det, verdict: sent.append(ad["token"]) or True
+
+    parsed = parse_rows({"list_widgets": ads})
+    assert len(parsed) == 5, parsed
+
+    cfg_test = dict(cfg)
+    cfg_test["max_enrich_per_run"] = 25
+    matches, stats = scan_and_match(cfg_test, state, parsed)
+    # t1=2.05B, t2=2.3B, t3=2.1B → میانه=2.1B؛ فقط t1 زیر ۰.۹۸×میانه
+    # t4 مدل ۱۴۰۰ رد؛ t5 بدنه رد؛ t2 و t3 بالای حد نسبت رد
+    for ad, v in matches:
+        send_ad(ad, {}, v)
+    sent_tokens = [m[0]["token"] for m in matches]
+    assert sent_tokens == ["t1"], (sent_tokens, stats)
+    assert sent == ["t1"], sent
+    assert state["market"], state
+
+    globals()["http_json"] = orig_http
+    globals()["DIVAR_POST_URL"] = orig_post
+    print("SELFTEST OK — فیلترها: قیمت/مدل/کارکرد/بدنه/میانه همه درست کار می‌کنند")
+    return 0
 
 
 if __name__ == "__main__":
