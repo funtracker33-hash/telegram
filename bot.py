@@ -339,8 +339,7 @@ def tg_send(cfg, ad, det, verdict):
     token = os.environ.get("TELEGRAM_BOT_TOKEN", "")
     chat = os.environ.get("TELEGRAM_CHAT_ID", "")
     if not token or not chat:
-        log("TELEGRAM_BOT_TOKEN یا TELEGRAM_CHAT_ID تنظیم نشده؛ ارسال نشد (dry-run)")
-        return False
+        raise RuntimeError("TELEGRAM_BOT_TOKEN یا TELEGRAM_CHAT_ID تنظیم نشده است")
     text = build_message(ad, det, verdict)
     photo = det.get("image") or ""
     if photo:
@@ -363,8 +362,7 @@ def tg_send(cfg, ad, det, verdict):
         })
         return True
     except Exception as e:
-        log("sendMessage ناموفق: %s" % e)
-        return False
+        raise RuntimeError("sendMessage ناموفق: %s" % e)
 
 
 # --------------------------- اجرای اصلی ---------------------------
