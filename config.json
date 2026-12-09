@@ -5,12 +5,11 @@
   "mileage_max_km": 100000,
   "year_min": 1401,
   "allowed_body_values": ["بدنه سالم، رنگ‌شدگی ندارد"],
-  "fair_min_samples": 1,
-  "fair_max_ratio": 1.0,
+  "fair_min_samples": 3,
+  "fair_max_ratio": 0.98,
   "market_max_samples": 40,
   "max_pages": 2,
   "max_enrich_per_run": 25,
   "max_posts_per_run": 10,
-  "seen_ttl_days": 30,
-  "first_run_seed_only": false
+  "seen_ttl_days": 30
 }
