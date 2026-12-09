@@ -12,6 +12,7 @@
   4) قیمت پایین‌تر از میانه‌ی آگهی‌های مشابه (همان مدل، از همه‌ی سال‌ها)
 
 اجرای سراسری: درخواست جستجو فیلد شهر (city_ids) ندارد → نتایج از «کل ایران» است.
+چند مخاطب: در TELEGRAM_CHAT_ID چند شناسه را با کاما جدا کن؛ به همه ارسال می‌شود.
 
 اجرا:  python bot.py            (یک‌بار اجرا و خروج — مناسب cron و Actions)
 تست:   python bot.py --selftest (بدون شبکه، با داده‌ی ساختگی)
@@ -213,8 +214,8 @@ def iter_pairs(raw):
 
 
 def extract_details(raw):
-    """برند/مدل، سال، کارکرد، بدنه، قیمت و عکس — با چند مسیر جایگزین."""
-    out = {"brand_model": "", "year": "", "km": None, "body": "", "price": None, "image": ""}
+    """برند/مدل، سال، کارکرد، بدنه، قیمت، شهر و عکس — با چند مسیر جایگزین."""
+    out = {"brand_model": "", "year": "", "km": None, "body": "", "price": None, "image": "", "city": ""}
     if not raw:
         return out
 
@@ -238,6 +239,8 @@ def extract_details(raw):
             out["body"] = v
         elif "قیمت" in t and out["price"] is None:
             out["price"] = to_int(v)
+        elif "شهر" in t and not out["city"]:
+            out["city"] = v
     return out
 
 
@@ -324,7 +327,7 @@ def build_message(ad, det, verdict):
         ),
         "📍 کارکرد: %s" % fmt_km(det.get("km")),
         "🎨 بدنه: %s" % esc(det.get("body") or "نامشخص"),
-        "📌 %s" % esc(ad.get("city") or ""),
+        "📌 %s" % esc(det.get("city") or ad.get("city") or ""),
     ]
     if verdict.get("median"):
         lines.append("📊 میانه‌ی %s آگهی مشابه: %s تومان" % (
@@ -338,51 +341,74 @@ def tg_call(token, method, payload):
     return http_json(TG_URL.format(token=token, method=method), payload)
 
 
+def tg_chat_ids():
+    """همه‌ی chat_idها از متغیر محیطی؛ چند شناسه با کاما جدا می‌شوند."""
+    raw = os.environ.get("TELEGRAM_CHAT_ID", "")
+    return [c.strip() for c in raw.replace("،", ",").split(",") if c.strip()]
+
+
 def send_ad(ad, det, verdict):
     token = os.environ.get("TELEGRAM_BOT_TOKEN", "")
-    chat = os.environ.get("TELEGRAM_CHAT_ID", "")
-    if not token or not chat:
+    chats = tg_chat_ids()
+    if not token or not chats:
         raise RuntimeError("TELEGRAM_BOT_TOKEN یا TELEGRAM_CHAT_ID تنظیم نشده است")
     text = build_message(ad, det, verdict)
     image = det.get("image") or ""
-    if image:
+    sent_any = False
+    last_err = None
+    for chat in chats:
         try:
-            tg_call(token, "sendPhoto", {
-                "chat_id": chat, "photo": image,
-                "caption": text, "parse_mode": "HTML",
+            if image:
+                try:
+                    tg_call(token, "sendPhoto", {
+                        "chat_id": chat, "photo": image,
+                        "caption": text, "parse_mode": "HTML",
+                    })
+                    sent_any = True
+                    continue
+                except Exception as e:
+                    log("sendPhoto به chat_id=%s ناموفق (%s)؛ ارسال متنی" % (chat, e))
+            tg_call(token, "sendMessage", {
+                "chat_id": chat, "text": text,
+                "parse_mode": "HTML", "disable_web_page_preview": False,
             })
-            return True
+            sent_any = True
         except Exception as e:
-            log("sendPhoto ناموفق (%s)؛ ارسال متنی" % e)
-    tg_call(token, "sendMessage", {
-        "chat_id": chat, "text": text,
-        "parse_mode": "HTML", "disable_web_page_preview": False,
-    })
+            last_err = e
+            log("ارسال به chat_id=%s ناموفق: %s" % (chat, e))
+    if not sent_any:
+        raise last_err or RuntimeError("هیچ پیامی ارسال نشد")
     return True
 
 
 # ---------------------------- اجرای اصلی ----------------------------
 
 def send_test():
-    """تست توکن و chat_id؛ نتیجه در لاگ Actions دیده می‌شود."""
+    """تست توکن و همه‌ی chat_idها؛ نتیجه در لاگ Actions دیده می‌شود."""
     token = os.environ.get("TELEGRAM_BOT_TOKEN", "")
-    chat = os.environ.get("TELEGRAM_CHAT_ID", "")
-    if not token or not chat:
+    chats = tg_chat_ids()
+    if not token or not chats:
         log("تست: TELEGRAM_BOT_TOKEN یا TELEGRAM_CHAT_ID خالی است!")
         return False
     try:
         me = tg_call(token, "getMe", {})
         username = (me.get("result") or {}).get("username") or "?"
         log("تست توکن: OK — ربات @%s" % username)
-        tg_call(token, "sendMessage", {
-            "chat_id": chat,
-            "text": "✅ تست اتصال ربات دیوار — توکن و chat_id درست است.",
-        })
-        log("تست ارسال: OK — پیام آزمایشی به chat_id=%s رسید." % chat)
-        return True
     except Exception as e:
-        log("تست ارسال ناموفق: %s" % e)
+        log("تست توکن ناموفق: %s" % e)
         return False
+    ok = True
+    for chat in chats:
+        try:
+            tg_call(token, "sendMessage", {
+                "chat_id": chat,
+                "text": "✅ تست اتصال ربات دیوار — توکن و chat_id درست است.",
+            })
+            log("تست ارسال: OK — پیام آزمایشی به chat_id=%s رسید." % chat)
+        except Exception as e:
+            ok = False
+            log("تست ارسال ناموفق به chat_id=%s : %s (احتمالاً کاربر هنوز روی Start ربات نزده)" % (chat, e))
+    return ok
 
 
 def scan_and_match(cfg, state, ads):
@@ -493,7 +519,7 @@ def run_once(cfg):
         if posted >= limit:
             break
         log("ارسال: %s | قیمت %s | میانه %s" % (ad["token"], ad["price"], verdict["median"]))
-        send_ad(ad, {k: v for k, v in ad.items() if k in ("brand_model", "year", "km", "body", "price", "image")}, verdict)
+        send_ad(ad, {k: v for k, v in ad.items() if k in ("brand_model", "year", "km", "body", "price", "image", "city")}, verdict)
         posted += 1
         time.sleep(1)
 
