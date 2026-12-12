@@ -414,7 +414,7 @@ def send_test():
 def scan_and_match(cfg, state, ads):
     """فیلتر + امتیازدهی؛ خروجی: (آگهی‌های واجد شرایط، آمار)."""
     stats = {"fetched": len(ads), "new": 0, "checked": 0, "matched": 0,
-             "rej_price": 0, "rej_year": 0, "rej_km": 0, "rej_fair": 0}
+             "rej_brand": 0, "rej_price": 0, "rej_year": 0, "rej_km": 0, "rej_fair": 0}
     matches = []
     candidates = []
     max_enrich = int(cfg.get("max_enrich_per_run", 25))
@@ -438,6 +438,15 @@ def scan_and_match(cfg, state, ads):
         det = extract_details(raw)
         if stats["checked"] == 1:
             debug_dump(raw)
+
+        # فیلتر برند/مدل: فقط مدل‌های مجاز؛ لیست خالی/حذف‌شده = بدون محدودیت
+        allowed_brands = cfg.get("allowed_brands") or []
+        if allowed_brands:
+            model_all = squash(det["brand_model"] + " " + ad["title"])
+            if not any(squash(b) in model_all for b in allowed_brands):
+                stats["rej_brand"] += 1
+                log("رد[برند=%s] %s | %s" % (det["brand_model"] or "?", ad["token"], ad["title"]))
+                continue
 
         price = det["price"] or to_int(ad.get("list_price_text"))
         if not price or price < int(cfg["price_min_toman"]):
@@ -548,11 +557,12 @@ def selftest(cfg):
                 "action": {"payload": {"web_info": {"city_persian": "تهران"}}}}
 
     ads = [
-        row("t1", "پژو ۲۰۶ تیپ ۵، مدل ۱۴۰۲", "۲٬۰۵۰٬۰۰۰٬۰۰۰", "۴۰٬۰۰۰"),
-        row("t2", "پژو ۲۰۶ تیپ ۵، مدل ۱۴۰۲", "۲٬۳۰۰٬۰۰۰٬۰۰۰", "۳۰٬۰۰۰"),
-        row("t3", "پژو ۲۰۶ تیپ ۵، مدل ۱۴۰۲", "۲٬۱۰۰٬۰۰۰٬۰۰۰", "۵۰٬۰۰۰"),
+        row("t1", "پژو ۲۰۷، مدل ۱۴۰۲", "۲٬۰۵۰٬۰۰۰٬۰۰۰", "۴۰٬۰۰۰"),
+        row("t2", "پژو ۲۰۷، مدل ۱۴۰۲", "۲٬۳۰۰٬۰۰۰٬۰۰۰", "۳۰٬۰۰۰"),
+        row("t3", "پژو ۲۰۷، مدل ۱۴۰۲", "۲٬۱۰۰٬۰۰۰٬۰۰۰", "۵۰٬۰۰۰"),
         row("t4", "پژو پارس، مدل ۱۴۰۰", "۲٬۴۰۰٬۰۰۰٬۰۰۰", "۸۰٬۰۰۰"),
         row("t5", "پژو پارس، مدل ۱۴۰۲", "۱٬۵۰۰٬۰۰۰", "۲۰٬۰۰۰"),
+        row("t6", "سمند EF7، مدل ۱۴۰۲", "۲٬۵۰۰٬۰۰۰٬۰۰۰", "۶۰٬۰۰۰"),
     ]
 
     def detail(brand, year, km, body, price):
@@ -567,11 +577,12 @@ def selftest(cfg):
                     ]}}]}]}
 
     details = {
-        "t1": detail("پژو ۲۰۶ تیپ ۵", "۱۴۰۲", "۴۰٬۰۰۰ کیلومتر", "بدنه سالم، رنگ‌شدگی ندارد", "۲۰۵۰۰۰۰۰۰۰"),
-        "t2": detail("پژو ۲۰۶ تیپ ۵", "۱۴۰۲", "۳۰٬۰۰۰ کیلومتر", "بدنه سالم، رنگ‌شدگی ندارد", "۲۳۰۰۰۰۰۰۰۰"),
-        "t3": detail("پژو ۲۰۶ تیپ ۵", "۱۴۰۲", "۵۰٬۰۰۰ کیلومتر", "بدنه سالم، رنگ‌شدگی ندارد", "۲۱۰۰۰۰۰۰۰۰"),
+        "t1": detail("پژو ۲۰۷", "۱۴۰۲", "۴۰٬۰۰۰ کیلومتر", "بدنه سالم، رنگ‌شدگی ندارد", "۲۰۵۰۰۰۰۰۰۰"),
+        "t2": detail("پژو ۲۰۷", "۱۴۰۲", "۳۰٬۰۰۰ کیلومتر", "بدنه سالم، رنگ‌شدگی ندارد", "۲۳۰۰۰۰۰۰۰۰"),
+        "t3": detail("پژو ۲۰۷", "۱۴۰۲", "۵۰٬۰۰۰ کیلومتر", "بدنه سالم، رنگ‌شدگی ندارد", "۲۱۰۰۰۰۰۰۰۰"),
         "t4": detail("پژو پارس", "۱۴۰۰", "۸۰٬۰۰۰ کیلومتر", "بدنه سالم، رنگ‌شدگی ندارد", "۲۴۰۰۰۰۰۰۰۰"),
         "t5": detail("پژو پارس", "۱۴۰۲", "۲۰٬۰۰۰ کیلومتر", "خط و خش جزئی", "۲۹۰۰۰۰۰۰۰۰"),
+        "t6": detail("سمند EF7", "۱۴۰۲", "۶۰٬۰۰۰ کیلومتر", "بدنه سالم، رنگ‌شدگی ندارد", "۲۵۰۰۰۰۰۰۰۰"),
     }
 
     orig_http = http_json
@@ -593,13 +604,14 @@ def selftest(cfg):
     globals()["send_ad"] = lambda ad, det, verdict: sent.append(ad["token"]) or True
 
     parsed = parse_rows({"list_widgets": ads})
-    assert len(parsed) == 5, parsed
+    assert len(parsed) == 6, parsed
 
     cfg_test = dict(cfg)
     cfg_test["max_enrich_per_run"] = 25
+    cfg_test["allowed_brands"] = ["پژو پارس", "207"]
     matches, stats = scan_and_match(cfg_test, state, parsed)
     # t1=2.05B, t2=2.3B, t3=2.1B → میانه=2.1B؛ فقط t1 زیر ۰.۹۸×میانه
-    # t4 مدل ۱۴۰۰ رد؛ t5 نمونه‌ی کم رد؛ t2 و t3 بالای حد نسبت رد
+    # t4 مدل ۱۴۰۰ رد؛ t5 نمونه‌ی کم رد؛ t6 سمند = رد برند؛ t2 و t3 بالای حد نسبت رد
     for ad, v in matches:
         send_ad(ad, {}, v)
     sent_tokens = [m[0]["token"] for m in matches]
@@ -609,7 +621,7 @@ def selftest(cfg):
 
     globals()["http_json"] = orig_http
     globals()["DIVAR_POST_URL"] = orig_post
-    print("SELFTEST OK — فیلترها: قیمت/مدل/کارکرد/میانه همه درست کار می‌کنند")
+    print("SELFTEST OK — فیلترها: برند/قیمت/مدل/کارکرد/میانه همه درست کار می‌کنند")
     return 0
 
 

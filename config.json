@@ -4,6 +4,7 @@
   "mileage_min_km": 5000,
   "mileage_max_km": 100000,
   "year_min": 1401,
+  "allowed_brands": ["پژو پارس", "pars", "207", "تیگو", "tiggo", "فونیکس", "fownix"],
   "allowed_body_values": ["بدنه سالم، رنگ‌شدگی ندارد"],
   "fair_min_samples": 3,
   "fair_max_ratio": 0.98,
