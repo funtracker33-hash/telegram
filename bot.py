@@ -216,7 +216,7 @@ def iter_pairs(raw):
 
 def extract_details(raw):
     """برند/مدل، سال، کارکرد، بدنه، قیمت، شهر و عکس — با چند مسیر جایگزین."""
-    out = {"brand_model": "", "year": "", "km": None, "body": "", "price": None, "image": "", "city": ""}
+    out = {"brand_model": "", "year": "", "km": None, "body": "", "price": None, "image": "", "city": "", "desc": ""}
     if not raw:
         return out
 
@@ -242,6 +242,16 @@ def extract_details(raw):
             out["price"] = to_int(v)
         elif "شهر" in t and not out["city"]:
             out["city"] = v
+
+    # متن توضیحات آگهی (برای آگهی‌هایی که ردیف «بدنه» ندارند)
+    for container in (raw.get("sections"), (raw.get("data") or {}).get("sections")):
+        for section in container or []:
+            for w in section.get("widgets") or []:
+                if w.get("widget_type") == "DESCRIPTION_ROW":
+                    t = (w.get("data") or {}).get("text")
+                    if t:
+                        out["desc"] = str(t)
+                        break
     return out
 
 
@@ -450,13 +460,26 @@ def scan_and_match(cfg, state, ads):
                 continue
 
         # فیلتر بدنه: فقط «بی خط و خش»؛ لیست خالی/حذف‌شده = بدون محدودیت
-        # تطبیق دوسویه تا هم «بدنه سالم» کوتاه‌تر و هم عبارت کامل پوشش داده شود
+        # اگر ردیف بدنه در آگهی نباشد، از متن توضیحات نتیجه گرفته می‌شود؛ نامشخص = رد
         allowed_bodies = [squash(b) for b in (cfg.get("allowed_body_values") or [])]
         if allowed_bodies:
             body_sq = squash(det["body"])
-            if not body_sq or not any(b in body_sq or body_sq in b for b in allowed_bodies):
+            if not body_sq:
+                # ردیف بدنه وجود ندارد → جستجوی کلیدواژه در توضیحات
+                desc_sq = squash(det.get("desc"))
+                # ابتدا عبارت‌های سلامت حذف می‌شوند تا «بدون خط و خش» با کلیدواژه‌ی «خط و خش» اشتباه نشود
+                d2 = desc_sq
+                for phrase in ("بدونرنگشدگی", "بدونخطوخش", "بیخطوخش", "بدونرنگ", "بدنهسالم", "بیرنگ"):
+                    d2 = d2.replace(phrase, "")
+                intact = any(k in desc_sq for k in ("بدونرنگ", "بدنهسالم", "بیخطوخش", "بدونخطوخش", "بیرنگ"))
+                damaged = any(k in d2 for k in ("رنگشدگی", "خطوخش", "صافکاری", "تصادف", "رنگی", "لک"))
+                body_ok = intact and not damaged
+            else:
+                # تطبیق دوسویه تا هم «بدنه سالم» کوتاه‌تر و هم عبارت کامل پوشش داده شود
+                body_ok = any(b in body_sq or body_sq in b for b in allowed_bodies)
+            if not body_ok:
                 stats["rej_body"] += 1
-                log("رد[بدنه=%s] %s | %s" % (det["body"] or "?", ad["token"], ad["title"]))
+                log("رد[بدنه=%s] %s | %s" % (det["body"] or "نامشخص", ad["token"], ad["title"]))
                 continue
 
         price = det["price"] or to_int(ad.get("list_price_text"))
@@ -568,34 +591,40 @@ def selftest(cfg):
                 "action": {"payload": {"web_info": {"city_persian": "تهران"}}}}
 
     ads = [
-        row("t1", "پژو ۲۰۷، مدل ۱۴۰۲", "۲٬۰۵۰٬۰۰۰٬۰۰۰", "۴۰٬۰۰۰"),
+        row("t1", "پژو ۲۰۷، مدل ۱۴۰۲", "۲٬۰۰۰٬۰۰۰٬۰۰۰", "۴۰٬۰۰۰"),
         row("t2", "پژو ۲۰۷، مدل ۱۴۰۲", "۲٬۳۰۰٬۰۰۰٬۰۰۰", "۳۰٬۰۰۰"),
         row("t3", "پژو ۲۰۷، مدل ۱۴۰۲", "۲٬۱۰۰٬۰۰۰٬۰۰۰", "۵۰٬۰۰۰"),
         row("t4", "پژو پارس، مدل ۱۴۰۰", "۲٬۴۰۰٬۰۰۰٬۰۰۰", "۸۰٬۰۰۰"),
         row("t5", "پژو پارس، مدل ۱۴۰۲", "۱٬۵۰۰٬۰۰۰", "۲۰٬۰۰۰"),
         row("t6", "سمند EF7، مدل ۱۴۰۲", "۲٬۵۰۰٬۰۰۰٬۰۰۰", "۶۰٬۰۰۰"),
         row("t7", "پژو ۲۰۷، مدل ۱۴۰۲", "۲٬۰۵۰٬۰۰۰٬۰۰۰", "۴۵٬۰۰۰"),
+        row("t8", "پژو ۲۰۷، مدل ۱۴۰۲", "۲٬۰۰۰٬۰۰۰٬۰۰۰", "۴۵٬۰۰۰"),
+        row("t9", "پژو ۲۰۷، مدل ۱۴۰۲", "۲٬۰۰۰٬۰۰۰٬۰۰۰", "۴۵٬۰۰۰"),
     ]
 
-    def detail(brand, year, km, body, price):
+    def detail(brand, year, km, body, price, desc=""):
+        widgets = [{"widget_type": "GROUP_INFO_ROW", "data": {"items": [
+            {"title": "برند و مدل", "value": {"text": brand}},
+            {"title": "سال تولید", "value": {"text": year}},
+            {"title": "کارکرد", "value": {"text": km}},
+            {"title": "بدنه", "value": {"text": body}},
+        ]}}]
+        if desc:
+            widgets.append({"widget_type": "DESCRIPTION_ROW", "data": {"text": desc}})
         return {"seo": {"post_seo_schema": {"offers": {"price": price},
                                             "mileageFromOdometer": {"value": km}}},
-                "sections": [{"widgets": [
-                    {"widget_type": "GROUP_INFO_ROW", "data": {"items": [
-                        {"title": "برند و مدل", "value": {"text": brand}},
-                        {"title": "سال تولید", "value": {"text": year}},
-                        {"title": "کارکرد", "value": {"text": km}},
-                        {"title": "بدنه", "value": {"text": body}},
-                    ]}}]}]}
+                "sections": [{"widgets": widgets}]}
 
     details = {
-        "t1": detail("پژو ۲۰۷", "۱۴۰۲", "۴۰٬۰۰۰ کیلومتر", "بدنه سالم، رنگ‌شدگی ندارد", "۲۰۵۰۰۰۰۰۰۰"),
+        "t1": detail("پژو ۲۰۷", "۱۴۰۲", "۴۰٬۰۰۰ کیلومتر", "بدنه سالم، رنگ‌شدگی ندارد", "۲۰۰۰۰۰۰۰۰۰"),
         "t2": detail("پژو ۲۰۷", "۱۴۰۲", "۳۰٬۰۰۰ کیلومتر", "بدنه سالم، رنگ‌شدگی ندارد", "۲۳۰۰۰۰۰۰۰۰"),
         "t3": detail("پژو ۲۰۷", "۱۴۰۲", "۵۰٬۰۰۰ کیلومتر", "بدنه سالم، رنگ‌شدگی ندارد", "۲۱۰۰۰۰۰۰۰۰"),
         "t4": detail("پژو پارس", "۱۴۰۰", "۸۰٬۰۰۰ کیلومتر", "بدنه سالم، رنگ‌شدگی ندارد", "۲۴۰۰۰۰۰۰۰۰"),
         "t5": detail("پژو پارس", "۱۴۰۲", "۲۰٬۰۰۰ کیلومتر", "خط و خش جزئی", "۲۹۰۰۰۰۰۰۰۰"),
         "t6": detail("سمند EF7", "۱۴۰۲", "۶۰٬۰۰۰ کیلومتر", "بدنه سالم، رنگ‌شدگی ندارد", "۲۵۰۰۰۰۰۰۰۰"),
         "t7": detail("پژو ۲۰۷", "۱۴۰۲", "۴۵٬۰۰۰ کیلومتر", "خط و خش جزئی", "۲۰۵۰۰۰۰۰۰۰"),
+        "t8": detail("پژو ۲۰۷", "۱۴۰۲", "۴۵٬۰۰۰ کیلومتر", "", "۲۰۰۰۰۰۰۰۰۰", "بدون رنگ و بدون خط و خش، کارکرد واقعی"),
+        "t9": detail("پژو ۲۰۷", "۱۴۰۲", "۴۵٬۰۰۰ کیلومتر", "", "۲۰۰۰۰۰۰۰۰۰", "فروش فوری، معاوضه هم می‌کنم"),
     }
 
     orig_http = http_json
@@ -617,21 +646,22 @@ def selftest(cfg):
     globals()["send_ad"] = lambda ad, det, verdict: sent.append(ad["token"]) or True
 
     parsed = parse_rows({"list_widgets": ads})
-    assert len(parsed) == 7, parsed
+    assert len(parsed) == 9, parsed
 
     cfg_test = dict(cfg)
     cfg_test["max_enrich_per_run"] = 25
     cfg_test["allowed_brands"] = ["پژو پارس", "207"]
     cfg_test["allowed_body_values"] = ["بدنه سالم، رنگ‌شدگی ندارد"]
     matches, stats = scan_and_match(cfg_test, state, parsed)
-    # t1=2.05B, t2=2.3B, t3=2.1B → میانه=2.1B؛ فقط t1 زیر ۰.۹۸×میانه
-    # t4 مدل ۱۴۰۰ رد؛ t5 بدنه خط‌وخش‌دار رد؛ t6 سمند = رد برند؛ t7 بدنه خط‌وخش‌دار رد؛ t2 و t3 بالای حد نسبت رد
-    # (t5 و t7 بدنه‌شان «خط و خش جزئی» است و باید با rej_body رد شوند)
+    # t1=2.0B, t2=2.3B, t3=2.1B, t8=2.0B → میانه=2.05B؛ فقط t1 و t8 زیر ۰.۹۸×میانه
+    # t4 مدل ۱۴۰۰ رد؛ t5 و t7 بدنه «خط و خش جزئی» رد؛ t6 سمند = رد برند؛
+    # t8 بدنه ندارد ولی توضیحاتش «بدون رنگ» است → از توضیحات قبول؛
+    # t9 بدنه ندارد و توضیحاتش هم اشاره‌ای ندارد → نامشخص = رد؛ t2 و t3 بالای حد نسبت رد
     for ad, v in matches:
         send_ad(ad, {}, v)
     sent_tokens = [m[0]["token"] for m in matches]
-    assert sent_tokens == ["t1"], (sent_tokens, stats)
-    assert sent == ["t1"], sent
+    assert sent_tokens == ["t1", "t8"], (sent_tokens, stats)
+    assert sent == ["t1", "t8"], sent
     assert state["market"], state
 
     globals()["http_json"] = orig_http
