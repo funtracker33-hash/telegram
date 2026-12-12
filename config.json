@@ -1,7 +1,7 @@
 {
   "price_min_toman": 2000000000,
   "price_max_toman": null,
-  "mileage_min_km": 5000,
+  "mileage_min_km": 2000,
   "mileage_max_km": 100000,
   "year_min": 1401,
   "allowed_brands": ["پژو پارس", "pars", "207", "تیگو", "tiggo", "فونیکس", "fownix"],

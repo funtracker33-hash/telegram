@@ -7,9 +7,10 @@
 همه‌ی این شرط‌ها را دارند به کانال می‌فرستد:
 
   1) قیمت ≥ price_min_toman              (پیش‌فرض ۲,۰۰۰,۰۰۰,۰۰۰ تومان)
-  2) کارکرد بین mileage_min_km و mileage_max_km   (۵,۰۰۰ تا ۱۰۰,۰۰۰)
+  2) کارکرد بین mileage_min_km و mileage_max_km   (۲,۰۰۰ تا ۱۰۰,۰۰۰)
   3) مدل ≥ year_min                      (پیش‌فرض ۱۴۰۱ یعنی بالای ۱۴۰۰)
-  4) قیمت پایین‌تر از میانه‌ی آگهی‌های مشابه (همان مدل، از همه‌ی سال‌ها)
+  4) بدنه فقط «بدنه سالم، رنگ‌شدگی ندارد» (بی خط و خش) — از allowed_body_values
+  5) قیمت پایین‌تر از میانه‌ی آگهی‌های مشابه (همان مدل، از همه‌ی سال‌ها)
 
 اجرای سراسری: درخواست جستجو فیلد شهر (city_ids) ندارد → نتایج از «کل ایران» است.
 چند مخاطب: در TELEGRAM_CHAT_ID چند شناسه را با کاما جدا کن؛ به همه ارسال می‌شود.
@@ -414,7 +415,7 @@ def send_test():
 def scan_and_match(cfg, state, ads):
     """فیلتر + امتیازدهی؛ خروجی: (آگهی‌های واجد شرایط، آمار)."""
     stats = {"fetched": len(ads), "new": 0, "checked": 0, "matched": 0,
-             "rej_brand": 0, "rej_price": 0, "rej_year": 0, "rej_km": 0, "rej_fair": 0}
+             "rej_brand": 0, "rej_body": 0, "rej_price": 0, "rej_year": 0, "rej_km": 0, "rej_fair": 0}
     matches = []
     candidates = []
     max_enrich = int(cfg.get("max_enrich_per_run", 25))
@@ -446,6 +447,16 @@ def scan_and_match(cfg, state, ads):
             if not any(squash(b) in model_all for b in allowed_brands):
                 stats["rej_brand"] += 1
                 log("رد[برند=%s] %s | %s" % (det["brand_model"] or "?", ad["token"], ad["title"]))
+                continue
+
+        # فیلتر بدنه: فقط «بی خط و خش»؛ لیست خالی/حذف‌شده = بدون محدودیت
+        # تطبیق دوسویه تا هم «بدنه سالم» کوتاه‌تر و هم عبارت کامل پوشش داده شود
+        allowed_bodies = [squash(b) for b in (cfg.get("allowed_body_values") or [])]
+        if allowed_bodies:
+            body_sq = squash(det["body"])
+            if not body_sq or not any(b in body_sq or body_sq in b for b in allowed_bodies):
+                stats["rej_body"] += 1
+                log("رد[بدنه=%s] %s | %s" % (det["body"] or "?", ad["token"], ad["title"]))
                 continue
 
         price = det["price"] or to_int(ad.get("list_price_text"))
@@ -563,6 +574,7 @@ def selftest(cfg):
         row("t4", "پژو پارس، مدل ۱۴۰۰", "۲٬۴۰۰٬۰۰۰٬۰۰۰", "۸۰٬۰۰۰"),
         row("t5", "پژو پارس، مدل ۱۴۰۲", "۱٬۵۰۰٬۰۰۰", "۲۰٬۰۰۰"),
         row("t6", "سمند EF7، مدل ۱۴۰۲", "۲٬۵۰۰٬۰۰۰٬۰۰۰", "۶۰٬۰۰۰"),
+        row("t7", "پژو ۲۰۷، مدل ۱۴۰۲", "۲٬۰۵۰٬۰۰۰٬۰۰۰", "۴۵٬۰۰۰"),
     ]
 
     def detail(brand, year, km, body, price):
@@ -583,6 +595,7 @@ def selftest(cfg):
         "t4": detail("پژو پارس", "۱۴۰۰", "۸۰٬۰۰۰ کیلومتر", "بدنه سالم، رنگ‌شدگی ندارد", "۲۴۰۰۰۰۰۰۰۰"),
         "t5": detail("پژو پارس", "۱۴۰۲", "۲۰٬۰۰۰ کیلومتر", "خط و خش جزئی", "۲۹۰۰۰۰۰۰۰۰"),
         "t6": detail("سمند EF7", "۱۴۰۲", "۶۰٬۰۰۰ کیلومتر", "بدنه سالم، رنگ‌شدگی ندارد", "۲۵۰۰۰۰۰۰۰۰"),
+        "t7": detail("پژو ۲۰۷", "۱۴۰۲", "۴۵٬۰۰۰ کیلومتر", "خط و خش جزئی", "۲۰۵۰۰۰۰۰۰۰"),
     }
 
     orig_http = http_json
@@ -604,14 +617,16 @@ def selftest(cfg):
     globals()["send_ad"] = lambda ad, det, verdict: sent.append(ad["token"]) or True
 
     parsed = parse_rows({"list_widgets": ads})
-    assert len(parsed) == 6, parsed
+    assert len(parsed) == 7, parsed
 
     cfg_test = dict(cfg)
     cfg_test["max_enrich_per_run"] = 25
     cfg_test["allowed_brands"] = ["پژو پارس", "207"]
+    cfg_test["allowed_body_values"] = ["بدنه سالم، رنگ‌شدگی ندارد"]
     matches, stats = scan_and_match(cfg_test, state, parsed)
     # t1=2.05B, t2=2.3B, t3=2.1B → میانه=2.1B؛ فقط t1 زیر ۰.۹۸×میانه
-    # t4 مدل ۱۴۰۰ رد؛ t5 نمونه‌ی کم رد؛ t6 سمند = رد برند؛ t2 و t3 بالای حد نسبت رد
+    # t4 مدل ۱۴۰۰ رد؛ t5 بدنه خط‌وخش‌دار رد؛ t6 سمند = رد برند؛ t7 بدنه خط‌وخش‌دار رد؛ t2 و t3 بالای حد نسبت رد
+    # (t5 و t7 بدنه‌شان «خط و خش جزئی» است و باید با rej_body رد شوند)
     for ad, v in matches:
         send_ad(ad, {}, v)
     sent_tokens = [m[0]["token"] for m in matches]
@@ -621,7 +636,7 @@ def selftest(cfg):
 
     globals()["http_json"] = orig_http
     globals()["DIVAR_POST_URL"] = orig_post
-    print("SELFTEST OK — فیلترها: برند/قیمت/مدل/کارکرد/میانه همه درست کار می‌کنند")
+    print("SELFTEST OK — فیلترها: برند/بدنه/قیمت/مدل/کارکرد/میانه همه درست کار می‌کنند")
     return 0
 
 
