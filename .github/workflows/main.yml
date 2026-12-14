@@ -1,8 +1,13 @@
 name: divar-car-scan
 
+# زمان‌بندی داخلی گیت‌هاب غیرفعال شد (زمان‌بند گیت‌هاب کرون‌های */5 را اغلب از قلم می‌اندازد).
+# تریگر هر ۵ دقیقه فقط از طریق Cloudflare Worker با workflow_dispatch انجام می‌شود.
+# برای فعال‌کردن دوباره، بخش schedule را برگردانید:
+#   on:
+#     schedule:
+#       - cron: "*/5 * * * *"
+#     workflow_dispatch:
 on:
-  schedule:
-    - cron: "*/5 * * * *"
   workflow_dispatch:
 
 concurrency:
