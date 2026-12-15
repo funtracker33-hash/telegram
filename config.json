@@ -9,8 +9,8 @@
   "fair_min_samples": 3,
   "fair_max_ratio": 0.98,
   "market_max_samples": 40,
-  "max_pages": 2,
-  "max_enrich_per_run": 25,
+  "max_pages": 10,
+  "max_enrich_per_run": 60,
   "max_posts_per_run": 10,
   "seen_ttl_days": 30
 }
