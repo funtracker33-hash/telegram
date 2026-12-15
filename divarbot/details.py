@@ -53,6 +53,14 @@ def extract_details(raw):
         elif "شهر" in t and not out["city"]:
             out["city"] = v
 
+    # جایگزین: نام شهر در کلید top-level پاسخ جزئیات دیوار است.
+    if not out["city"]:
+        c = raw.get("city")
+        if isinstance(c, dict):
+            out["city"] = c.get("name") or c.get("fa_name") or c.get("slug") or ""
+        elif isinstance(c, str):
+            out["city"] = c
+
     # متن توضیحات آگهی (برای آگهی‌هایی که ردیف «بدنه» ندارند)
     for container in (raw.get("sections"), (raw.get("data") or {}).get("sections")):
         for section in container or []:
@@ -71,6 +79,7 @@ def debug_dump(raw):
     for title, value in list(iter_pairs(raw))[:20]:
         log("DIAG: %r -> %r" % (title, value))
     schema = (raw.get("seo") or {}).get("post_seo_schema") or {}
+    log("DIAG: city=%r" % (raw.get("city"),))
     log("DIAG: seo price=%r odo=%r" % (
         (schema.get("offers") or {}).get("price"),
         (schema.get("mileageFromOdometer") or {}).get("value")))
