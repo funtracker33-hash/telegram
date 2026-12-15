@@ -22,8 +22,7 @@ def number_range(min_v, max_v):
 
 
 def build_search_payload(cfg):
-    # بدون هیچ فیلد شهر → جستجو در کل ایران انجام می‌شود.
-    return {
+    payload = {
         "search_data": {
             "form_data": {
                 "data": {
@@ -35,6 +34,11 @@ def build_search_payload(cfg):
             }
         }
     }
+    # فیلتر شهر: لیست city_ids در config.json؛ حذف کلید یا لیست خالی = کل ایران.
+    city_ids = cfg.get("city_ids") or []
+    if city_ids:
+        payload["city_ids"] = [str(c) for c in city_ids]
+    return payload
 
 
 def list_widgets(resp):
@@ -75,6 +79,8 @@ def parse_rows(resp):
 
 def search_divar(cfg):
     """چند صفحه آخرین آگهی‌ها؛ خروجی: لیست آگهی خام."""
+    if cfg.get("city_ids"):
+        log("فیلتر شهر فعال: %d شهر/شهرستان" % len(cfg["city_ids"]))
     ads, last_date = [], None
     for page in range(1, int(cfg.get("max_pages", 2)) + 1):
         payload = build_search_payload(cfg)
