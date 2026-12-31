@@ -75,14 +75,15 @@ def selftest(cfg):
 
         cfg_test = dict(cfg)
         cfg_test["max_enrich_per_run"] = 25
-        cfg_test["allowed_brands"] = ["پژو پارس", "207"]
+        cfg_test["allowed_brands"] = []
         cfg_test["allowed_body_values"] = ["بدنه سالم، رنگ‌شدگی ندارد"]
         matches, stats = scanner.scan_and_match(cfg_test, state, parsed)
         # t1=2.0B, t2=3.0B, t3=2.1B, t8=2.0B → میانه=2.05B؛ t1، t3 و t8 زیر ۱.۲۵×میانه
-        # t4 مدل ۱۴۰۰ رد؛ t5 و t7 بدنه «خط و خش جزئی» رد؛ t6 سمند = رد برند؛
+        # t4 مدل ۱۴۰۰ رد؛ t5 و t7 بدنه «خط و خش جزئی» رد؛ t6 با نمونه‌ی بازار کم رد می‌شود؛
         # t8 بدنه ندارد ولی توضیحاتش «بدون رنگ» است → از توضیحات قبول؛
         # t9 بدنه ندارد و توضیحاتش هم اشاره‌ای ندارد → نامشخص = رد؛ t2 بالای حد نسبت رد
         sent_tokens = [m[0]["token"] for m in matches]
+        assert stats["rej_brand"] == 0, stats
         assert sent_tokens == ["t1", "t3", "t8"], (sent_tokens, stats)
         for ad, v in matches:
             fake_send(ad, {}, v)
@@ -91,5 +92,5 @@ def selftest(cfg):
     finally:
         scanner.http_json = orig_http
 
-    print("SELFTEST OK — فیلترها: برند/بدنه/قیمت/مدل/کارکرد/میانه همه درست کار می‌کنند")
+    print("SELFTEST OK — فیلتر برند غیرفعال است و بقیه‌ی فیلترها درست کار می‌کنند")
     return 0
