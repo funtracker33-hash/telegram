@@ -141,7 +141,7 @@
     844
   ],
   "fair_min_samples": 3,
-  "fair_max_ratio": 1.25,
+  "fair_max_ratio": 1,
   "market_max_samples": 40,
   "max_pages": 10,
   "max_enrich_per_run": 60,
